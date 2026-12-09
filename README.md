@@ -22,8 +22,19 @@ https://goth-girl.github.io/TheTradingGame/. `npm run build:release` refreshes `
 
 ## Game time
 
-10 real minutes = 1 game day. Bank interest and statement dates run on game time, so a year of
-interest takes about 2.5 real days. Market prices stay real-time.
+10 real minutes = 1 game day, and **End day** skips straight to the next one. Bank interest,
+statement dates and market prices all run on game time, so a year of interest takes about
+2.5 real days.
+
+Market prices are game prices built from real data (`src/markets/market.ts`):
+
+- the first real price for a market snaps its game price and chart to reality,
+- after that the game price wanders on its own (one candle per game day) but is pulled back
+  toward the latest real price, with a half-life of 20 game days,
+- volatility is measured from the real daily history when it has been fetched,
+- real daily candles become the chart's history before Day 1.
+
+Markets with no real price yet (no API key) are fully simulated and marked SIM.
 
 ## Download
 

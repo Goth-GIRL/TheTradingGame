@@ -1,4 +1,5 @@
 import type { BudgetState } from '../markets/budget';
+import type { MarketState } from '../markets/market';
 import type { Quote } from '../markets/types';
 
 export const SAVE_VERSION = 1;
@@ -85,6 +86,8 @@ export interface GameState {
   /** Last known prices so a reload doesn't start from seed prices. */
   quotes: Quote[];
   budget?: BudgetState;
+  /** Game-time market prices and daily candles. */
+  market?: MarketState;
 }
 
 export function newGame(now = Date.now()): GameState {

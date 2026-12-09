@@ -1,7 +1,8 @@
 import './style.css';
 import { CATEGORIES, INSTRUMENTS, bySymbol } from './markets/instruments';
 import { PriceFeed, type FeedStatus } from './markets/feed';
-import { HistoryStore, INTERVALS, type Interval } from './markets/history';
+import { HistoryStore } from './markets/history';
+import { CHART_INTERVALS, GameMarket, type ChartInterval } from './markets/market';
 import { testKey } from './markets/twelvedata';
 import type { Category } from './markets/types';
 import { accrueAll, available, closeAccount, closeBank, gameDate, openAccount, potName, PRODUCTS, productById, setUpBank, transfer, type Pot } from './bank/engine';
@@ -14,10 +15,11 @@ import { drawCandles } from './ui/chart';
 let game = loadGame();
 let feed!: PriceFeed;
 let history!: HistoryStore;
+let market!: GameMarket;
 let tab: 'trade' | 'bank' | 'settings' = 'trade';
 let category: Category = 'stocks';
 let selected = INSTRUMENTS[0].symbol;
-let interval: Interval = '1day';
+let interval: ChartInterval = '1day';
 let orderMsg = '';
 let bankMsg = '';
 let selectedAccount = '';
@@ -32,6 +34,16 @@ function makeFeed() {
     savedBudget: game.budget,
   });
   history = new HistoryStore(feed.budget, () => game.settings.apiKey);
+  market = new GameMarket({
+    createdAt: game.createdAt,
+    clock: clockNow(game),
+    instruments: INSTRUMENTS,
+    startPrices: new Map([...feed.quotes].map(([k, q]) => [k, q.price])),
+    saved: game.market,
+  });
+  game.market = market.snapshot();
+  market.syncAnchors(feed.quotes);
+  market.advance(clockNow(game)); // prices move for the time you were away
 }
 
 const gbp = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' });
@@ -45,9 +57,9 @@ const pnlClass = (n: number) => (n > 0.004 ? 'up' : n < -0.004 ? 'down' : '');
 function statusText(s: FeedStatus): string {
   switch (s.kind) {
     case 'no-key':
-      return 'No API key: prices are simulated. Add a free key in Settings for real prices.';
+      return 'No API key: markets are simulated. Add a free key in Settings so game prices follow real ones.';
     case 'ok':
-      return 'Live prices from Twelve Data.';
+      return 'Game prices follow real prices from Twelve Data.';
     case 'rate-limited':
       return 'Per-minute limit reached. Live prices resume shortly; others are simulated meanwhile.';
     case 'daily-limit':
@@ -76,11 +88,13 @@ function render() {
     <main id="view"></main>`;
   $('#end-day')!.addEventListener('click', () => {
     endDay(game);
+    market.advance(clockNow(game));
     accrueAll(game);
     persist();
     renderClock();
     renderStats();
     if (tab === 'bank') renderView();
+    else renderLive();
   });
   app.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) =>
     b.addEventListener('click', () => {
@@ -95,7 +109,7 @@ function render() {
 }
 
 function renderStats() {
-  const s = summarize(game, feed.quotes);
+  const s = summarize(game, market.quotes);
   const el = $('#stats');
   if (!el) return;
   el.innerHTML = [
@@ -140,7 +154,7 @@ function renderTrade(view: HTMLElement) {
       <section class="chart-panel">
         <div class="chart-head">
           <div><b>${esc(inst.symbol)}</b> <span class="muted">${esc(inst.name)}</span></div>
-          <div class="row">${INTERVALS.map(
+          <div class="row">${CHART_INTERVALS.map(
             (x) => `<button data-int="${x.id}" class="small ${x.id === interval ? 'active' : ''}">${x.label}</button>`,
           ).join('')}<span class="src" id="chart-src"></span></div>
         </div>
@@ -174,7 +188,7 @@ function renderTrade(view: HTMLElement) {
   );
   view.querySelectorAll<HTMLButtonElement>('[data-int]').forEach((b) =>
     b.addEventListener('click', () => {
-      interval = b.dataset.int as Interval;
+      interval = b.dataset.int as ChartInterval;
       renderView();
     }),
   );
@@ -196,7 +210,7 @@ function renderTrade(view: HTMLElement) {
   );
   $('#buy')!.addEventListener('click', () => {
     try {
-      buy(game, selected, Number(amount.value), feed.quotes, clockNow(game), payFrom);
+      buy(game, selected, Number(amount.value), market.quotes, clockNow(game), payFrom);
       orderMsg = `Invested ${gbp.format(Number(amount.value))} in ${selected} from ${potName(game, payFrom)}.`;
       paySel.innerHTML = potOptions(payFrom);
       amount.value = '';
@@ -210,7 +224,15 @@ function renderTrade(view: HTMLElement) {
   });
 
   renderLive();
-  void history.refresh(inst, interval).then((got) => got && renderChart());
+  // Real daily history sets this market's volatility and the chart's history before Day 1.
+  void history.refresh(inst, '1day').then((got) => {
+    const real = history.real(inst.symbol);
+    if (got && real) {
+      market.useRealHistory(inst.symbol, real);
+      persist();
+      renderChart();
+    }
+  });
 }
 
 function renderPrices() {
@@ -218,12 +240,17 @@ function renderPrices() {
   if (!list) return;
   list.innerHTML = INSTRUMENTS.filter((i) => i.category === category)
     .map((i) => {
-      const q = feed.get(i.symbol)!;
-      const tip = feed.unavailable.get(i.symbol) ?? `Updated ${new Date(q.updatedAt).toLocaleTimeString('en-GB')}`;
+      const q = market.quotes.get(i.symbol)!;
+      const realQ = feed.get(i.symbol)!;
+      const tip =
+        feed.unavailable.get(i.symbol) ??
+        (q.source === 'live'
+          ? `Game price, following the real price ${fmtPrice(market.get(i.symbol).anchor)} (updated ${new Date(realQ.updatedAt).toLocaleTimeString('en-GB')})`
+          : 'Simulated: no real price yet');
       return `<li data-sym="${esc(i.symbol)}" class="${i.symbol === selected ? 'selected' : ''}">
         <span class="sym">${esc(i.symbol)}<small>${esc(i.name)}</small></span>
         <span class="price">${fmtPrice(q.price)} <small>${i.quoteCurrency}</small></span>
-        <span class="src src-${q.source}" title="${esc(tip)}">${q.source === 'live' ? 'LIVE' : 'SIM'}</span>
+        <span class="src src-${q.source}" title="${esc(tip)}">${q.source === 'live' ? 'REAL' : 'SIM'}</span>
       </li>`;
     })
     .join('');
@@ -239,20 +266,24 @@ function renderPrices() {
 function renderChart() {
   const canvas = $<HTMLCanvasElement>('#chart');
   if (!canvas) return;
-  const inst = bySymbol.get(selected)!;
-  const entry = history.get(inst, interval, feed.get(selected)!.price);
-  drawCandles(canvas, entry.candles, fmtPrice);
+  const s = market.get(selected);
+  drawCandles(canvas, market.candles(selected, interval), fmtPrice);
   const src = $('#chart-src')!;
-  src.className = `src src-${entry.source}`;
-  src.textContent = entry.source === 'live' ? 'LIVE' : 'SIM';
-  src.title = entry.source === 'live' ? 'Real price history' : 'Simulated history (no key or no credits left)';
+  src.className = `src src-${s.real ? 'live' : 'simulated'}`;
+  src.textContent = s.real ? 'REAL' : 'SIM';
+  src.title = [
+    'Each candle is one game day (10 real minutes).',
+    s.real ? `Prices follow the real price, ${fmtPrice(s.anchor)}.` : 'No real price yet, so this market is simulated.',
+    s.realHistory ? 'History before Day 1 is real.' : '',
+    `Daily volatility ${(s.vol * 100).toFixed(1)}%${s.volFromReal ? ', measured from real data' : ''}.`,
+  ].join(' ');
 }
 
 function renderOrderPreview() {
   const el = $('#order-preview');
   const amount = $<HTMLInputElement>('#amount');
   if (!el || !amount) return;
-  const unit = unitPriceGBP(selected, feed.quotes);
+  const unit = unitPriceGBP(selected, market.quotes);
   const amt = Number(amount.value);
   el.textContent =
     unit && amt > 0
@@ -271,13 +302,13 @@ function renderPositions() {
     <thead><tr><th>Market</th><th>Bought at</th><th>Now</th><th>Paid</th><th>Worth</th><th>P&L</th><th></th></tr></thead>
     <tbody>${game.positions
       .map((p) => {
-        const worth = positionValueGBP(p, feed.quotes);
+        const worth = positionValueGBP(p, market.quotes);
         const pnl = worth - p.costGBP;
         const pct = (pnl / p.costGBP) * 100;
         return `<tr>
           <td><b>${esc(p.symbol)}</b><br /><small class="muted">${esc(potName(game, p.fundedFrom ?? 'wallet'))}</small></td>
           <td>${fmtPrice(p.entryPrice)}</td>
-          <td>${fmtPrice(feed.get(p.symbol)?.price ?? p.entryPrice)}</td>
+          <td>${fmtPrice(market.quotes.get(p.symbol)?.price ?? p.entryPrice)}</td>
           <td>${gbp.format(p.costGBP)}</td>
           <td>${gbp.format(worth)}</td>
           <td class="${pnlClass(pnl)}">${signed(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)</td>
@@ -288,7 +319,7 @@ function renderPositions() {
   el.querySelectorAll<HTMLButtonElement>('[data-sell]').forEach((b) =>
     b.addEventListener('click', () => {
       try {
-        const got = sell(game, b.dataset.sell!, feed.quotes);
+        const got = sell(game, b.dataset.sell!, market.quotes);
         orderMsg = `Sold for ${gbp.format(got)}. The money went back where it came from.`;
         persist();
       } catch (e) {
@@ -313,7 +344,7 @@ function renderLive() {
   renderChart();
   renderPositions();
   renderOrderPreview();
-  const q = feed.get(selected)!;
+  const q = market.quotes.get(selected)!;
   const inst = bySymbol.get(selected)!;
   const op = $('#order-price');
   if (op) op.textContent = `${fmtPrice(q.price)} ${inst.quoteCurrency}`;
@@ -572,6 +603,7 @@ function updatePriority() {
 
 function persist() {
   game.quotes = feed.snapshot();
+  game.market = market.snapshot();
   game.budget = feed.budget.state;
   saveGame(game);
 }
@@ -579,6 +611,7 @@ function persist() {
 let lastStatus = '';
 function wireFeed() {
   feed.onChange(() => {
+    market.syncAnchors(feed.quotes);
     if (feed.status.kind !== lastStatus) {
       lastStatus = feed.status.kind;
       renderStatus();
@@ -604,7 +637,8 @@ void feed.poll();
 // Simulated prices tick every few seconds; live polling spends credits as they free up.
 setInterval(() => {
   accrueAll(game);
-  feed.simulate();
+  market.advance(clockNow(game));
+  renderLive();
 }, 3_000);
 setInterval(renderClock, 1_000);
 setInterval(() => {

@@ -121,6 +121,11 @@ export class HistoryStore {
     this.fetchImpl = fetchImpl ?? ((...a) => fetch(...a));
   }
 
+  /** Real candles fetched for a symbol, if any. */
+  real(symbol: string, interval: Interval = '1day'): Candle[] | undefined {
+    return this.cache.get(`${symbol}:${interval}`)?.candles;
+  }
+
   /** Live candles if we have them, else simulated ones. Never waits. */
   get(inst: Instrument, interval: Interval, currentPrice: number): Entry {
     const live = this.cache.get(`${inst.symbol}:${interval}`);

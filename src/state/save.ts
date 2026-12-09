@@ -45,6 +45,10 @@ export function parseSave(raw: string): GameState {
     quotes: arr<GameState['quotes'][number]>(data.quotes).filter(
       (q) => isObj(q) && typeof q.symbol === 'string' && typeof q.price === 'number' && q.price > 0,
     ),
+    market:
+      isObj(data.market) && typeof data.market.lastClock === 'number' && isObj(data.market.syms)
+        ? (data.market as unknown as GameState['market'])
+        : undefined,
     budget: isObj(data.budget) ? (data.budget as unknown as GameState['budget']) : undefined,
   };
 }
