@@ -27,6 +27,7 @@ export function parseSave(raw: string): GameState {
     lastSavedAt: num(data.lastSavedAt, base.lastSavedAt),
     cashGBP: num(data.cashGBP, base.cashGBP),
     closedPnlGBP: num(data.closedPnlGBP, 0),
+    clockOffsetMs: Math.max(0, num(data.clockOffsetMs, 0)),
     positions: arr(data.positions),
     banks: arr<Record<string, unknown>>(data.banks)
       .filter((b) => isObj(b) && typeof b.id === 'string')

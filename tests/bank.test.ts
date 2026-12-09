@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { accrueAll, available, closeAccount, closeBank, openAccount, setUpBank, transfer } from '../src/bank/engine';
-import { gameDay, REAL_MS_PER_GAME_DAY } from '../src/clock';
+import { clockNow, endDay, gameDay, REAL_MS_PER_GAME_DAY } from '../src/clock';
 import type { Quote } from '../src/markets/types';
 import { newGame } from '../src/state/game';
 import { parseSave } from '../src/state/save';
@@ -20,6 +20,23 @@ describe('game clock', () => {
     expect(gameDay(T0, T0)).toBe(1);
     expect(gameDay(T0 + 9 * 60_000, T0)).toBe(1);
     expect(gameDay(T0 + 10 * 60_000, T0)).toBe(2);
+  });
+});
+
+describe('end day', () => {
+  it('skips to the next game day and pays that day of interest', () => {
+    const { g, bank } = setup();
+    const sav = openAccount(g, bank.id, 'savings', { depositGBP: 100 }, T0);
+    const real = T0 + 2 * 60_000; // 2 real minutes into day 1
+    endDay(g, real);
+    expect(gameDay(clockNow(g, real), T0)).toBe(2);
+    endDay(g, real);
+    expect(gameDay(clockNow(g, real), T0)).toBe(3);
+    accrueAll(g, clockNow(g, real));
+    expect(sav.balanceGBP).toBeCloseTo(100 * 1.035 ** (2 / 365), 8);
+    expect(sav.statement.at(-1)!.text).toBe('Interest (2 days)');
+    // A real minute later the clock keeps running from the skipped-to time.
+    expect(gameDay(clockNow(g, real + 60_000), T0)).toBe(3);
   });
 });
 

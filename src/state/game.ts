@@ -75,6 +75,8 @@ export interface GameState {
   cashGBP: number;
   /** Profit or loss banked from closed trades. */
   closedPnlGBP: number;
+  /** Real ms added to the game clock by End Day. */
+  clockOffsetMs: number;
   positions: Position[];
   banks: Bank[];
   accounts: BankAccount[];
@@ -92,6 +94,7 @@ export function newGame(now = Date.now()): GameState {
     lastSavedAt: now,
     cashGBP: STARTING_CASH,
     closedPnlGBP: 0,
+    clockOffsetMs: 0,
     positions: [],
     banks: [],
     accounts: [],

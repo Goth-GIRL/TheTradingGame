@@ -1,3 +1,4 @@
+import { clockNow } from '../clock';
 import { bankTotalGBP, credit, debit, type Pot } from '../bank/engine';
 import { convert } from '../markets/currency';
 import { bySymbol } from '../markets/instruments';
@@ -65,7 +66,7 @@ export function buy(
   symbol: string,
   amountGBP: number,
   quotes: Quotes,
-  now = Date.now(),
+  now = clockNow(game),
   from: Pot = 'wallet',
 ): Position {
   const amount = pennies(amountGBP);
@@ -89,7 +90,7 @@ export function buy(
 }
 
 /** Close a position at the current price. The money goes back where it came from. Returns the GBP received. */
-export function sell(game: GameState, positionId: string, quotes: Quotes, now = Date.now()): number {
+export function sell(game: GameState, positionId: string, quotes: Quotes, now = clockNow(game)): number {
   const idx = game.positions.findIndex((p) => p.id === positionId);
   if (idx < 0) throw new Error('That position is already closed.');
   const p = game.positions[idx];

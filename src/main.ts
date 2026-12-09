@@ -5,7 +5,7 @@ import { HistoryStore, INTERVALS, type Interval } from './markets/history';
 import { testKey } from './markets/twelvedata';
 import type { Category } from './markets/types';
 import { accrueAll, available, closeAccount, closeBank, gameDate, openAccount, potName, PRODUCTS, productById, setUpBank, transfer, type Pot } from './bank/engine';
-import { gameDay, gameTime, msToNextDay } from './clock';
+import { clockNow, endDay, gameDay, gameTime, msToNextDay } from './clock';
 import type { ProductId } from './state/game';
 import { exportSave, loadGame, parseSave, resetGame, saveGame } from './state/save';
 import { buy, positionValueGBP, sell, summarize, unitPriceGBP } from './trade/engine';
@@ -69,10 +69,19 @@ function render() {
         .map((t) => `<button data-tab="${t}" class="${t === tab ? 'active' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`)
         .join('')}
       <span class="clock" id="clock" title="10 real minutes = 1 game day. Interest runs on game time."></span>
+      <button class="small end-day" id="end-day" title="Skip to the start of the next game day. Interest for the day is paid.">End day ⏭</button>
     </nav>
     <section class="stats" id="stats"></section>
     <p class="status" id="status"></p>
     <main id="view"></main>`;
+  $('#end-day')!.addEventListener('click', () => {
+    endDay(game);
+    accrueAll(game);
+    persist();
+    renderClock();
+    renderStats();
+    if (tab === 'bank') renderView();
+  });
   app.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) =>
     b.addEventListener('click', () => {
       tab = b.dataset.tab as typeof tab;
@@ -187,7 +196,7 @@ function renderTrade(view: HTMLElement) {
   );
   $('#buy')!.addEventListener('click', () => {
     try {
-      buy(game, selected, Number(amount.value), feed.quotes, Date.now(), payFrom);
+      buy(game, selected, Number(amount.value), feed.quotes, clockNow(game), payFrom);
       orderMsg = `Invested ${gbp.format(Number(amount.value))} in ${selected} from ${potName(game, payFrom)}.`;
       paySel.innerHTML = potOptions(payFrom);
       amount.value = '';
@@ -473,7 +482,7 @@ function updateBalances() {
 function renderClock() {
   const el = $('#clock');
   if (!el) return;
-  const now = Date.now();
+  const now = clockNow(game);
   const left = Math.ceil(msToNextDay(now, game.createdAt) / 1000);
   el.textContent = `Day ${gameDay(now, game.createdAt)} · ${dateStr(new Date(gameTime(now, game.createdAt)))} · next day in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
 }

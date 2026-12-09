@@ -1,4 +1,4 @@
-import { gameDay, gameTime, SPEED } from '../clock';
+import { clockNow, gameDay, gameTime, SPEED } from '../clock';
 import type { Bank, BankAccount, GameState, ProductId } from '../state/game';
 
 const YEAR_GAME_MS = 365 * 86_400_000;
@@ -47,7 +47,7 @@ function pushTxn(acc: BankAccount, at: number, text: string, amountGBP: number) 
  * Add interest up to `now`, compounding continuously at the account's AER in game time.
  * Interest shows on the statement once per game day (one line covers any days you were away).
  */
-export function accrue(game: GameState, acc: BankAccount, now = Date.now()) {
+export function accrue(game: GameState, acc: BankAccount, now = clockNow(game)) {
   const dt = now - acc.lastAccruedAt;
   if (dt <= 0) return 0;
   const gained = acc.balanceGBP * ((1 + acc.annualRate) ** ((dt * SPEED) / YEAR_GAME_MS) - 1);
@@ -68,7 +68,7 @@ export function accrue(game: GameState, acc: BankAccount, now = Date.now()) {
 }
 
 /** Bring every account up to date. Returns total interest added. */
-export function accrueAll(game: GameState, now = Date.now()) {
+export function accrueAll(game: GameState, now = clockNow(game)) {
   return game.accounts.reduce((sum, a) => sum + accrue(game, a, now), 0);
 }
 
@@ -76,7 +76,7 @@ export function bankTotalGBP(game: GameState) {
   return game.accounts.reduce((s, a) => s + a.balanceGBP, 0);
 }
 
-export function setUpBank(game: GameState, name: string, now = Date.now(), rand = Math.random): Bank {
+export function setUpBank(game: GameState, name: string, now = clockNow(game), rand = Math.random): Bank {
   const clean = name.trim().slice(0, 40);
   if (!clean) throw new Error('Give your bank a name.');
   if (game.banks.some((b) => b.name.toLowerCase() === clean.toLowerCase())) {
@@ -97,7 +97,7 @@ export function openAccount(
   bankId: string,
   productId: ProductId,
   opts: { nickname?: string; depositGBP?: number; from?: Pot } = {},
-  now = Date.now(),
+  now = clockNow(game),
   rand = Math.random,
 ): BankAccount {
   const bank = game.banks.find((b) => b.id === bankId);
@@ -146,7 +146,7 @@ export function potName(game: GameState, pot: Pot) {
 }
 
 /** Spendable whole pennies in a pot. */
-export function available(game: GameState, pot: Pot, now = Date.now()) {
+export function available(game: GameState, pot: Pot, now = clockNow(game)) {
   if (pot === 'wallet') return spendable(game.cashGBP);
   const acc = findAccount(game, pot);
   accrue(game, acc, now);
@@ -154,7 +154,7 @@ export function available(game: GameState, pot: Pot, now = Date.now()) {
 }
 
 /** Take money out of a pot, writing a statement line. Throws if there isn't enough. */
-export function debit(game: GameState, pot: Pot, amountGBP: number, text: string, now = Date.now()) {
+export function debit(game: GameState, pot: Pot, amountGBP: number, text: string, now = clockNow(game)) {
   const amount = pennies(amountGBP);
   if (!(amount > 0)) throw new Error('Enter an amount.');
   if (amount > available(game, pot, now)) throw new Error(`Not enough money in ${potName(game, pot)}.`);
@@ -169,7 +169,7 @@ export function debit(game: GameState, pot: Pot, amountGBP: number, text: string
 }
 
 /** Put money into a pot, writing a statement line. A closed account falls back to trading cash. */
-export function credit(game: GameState, pot: Pot, amountGBP: number, text: string, now = Date.now()) {
+export function credit(game: GameState, pot: Pot, amountGBP: number, text: string, now = clockNow(game)) {
   const amount = pennies(amountGBP);
   const acc = pot === 'wallet' ? undefined : game.accounts.find((a) => a.id === pot);
   if (!acc) {
@@ -183,7 +183,7 @@ export function credit(game: GameState, pot: Pot, amountGBP: number, text: strin
 }
 
 /** Move money between trading cash and accounts. No fees, no penalties. */
-export function transfer(game: GameState, from: Pot, to: Pot, amountGBP: number, now = Date.now()) {
+export function transfer(game: GameState, from: Pot, to: Pot, amountGBP: number, now = clockNow(game)) {
   if (from === to) throw new Error('Pick two different accounts.');
   if (to !== 'wallet') findAccount(game, to);
   const amount = pennies(amountGBP);
@@ -193,7 +193,7 @@ export function transfer(game: GameState, from: Pot, to: Pot, amountGBP: number,
 }
 
 /** Close an account, moving what's left (including sub-penny interest) to `to`. */
-export function closeAccount(game: GameState, accountId: string, to: Pot = 'wallet', now = Date.now()) {
+export function closeAccount(game: GameState, accountId: string, to: Pot = 'wallet', now = clockNow(game)) {
   const acc = findAccount(game, accountId);
   if (to === accountId) to = 'wallet';
   accrue(game, acc, now);
