@@ -1,3 +1,4 @@
+import { bankTotalGBP } from '../bank/engine';
 import { convert } from '../markets/currency';
 import { bySymbol } from '../markets/instruments';
 import type { Quote } from '../markets/types';
@@ -22,6 +23,8 @@ export interface Summary {
   cashGBP: number;
   investedGBP: number; // current value of open positions
   equityGBP: number; // cash + invested
+  bankGBP: number;
+  netWorthGBP: number; // equity + bank
   openPnlGBP: number;
   closedPnlGBP: number;
 }
@@ -33,10 +36,13 @@ export function summarize(game: GameState, quotes: Quotes): Summary {
     invested += positionValueGBP(p, quotes);
     cost += p.costGBP;
   }
+  const bank = bankTotalGBP(game);
   return {
     cashGBP: game.cashGBP,
     investedGBP: invested,
     equityGBP: game.cashGBP + invested,
+    bankGBP: bank,
+    netWorthGBP: game.cashGBP + invested + bank,
     openPnlGBP: invested - cost,
     closedPnlGBP: game.closedPnlGBP,
   };

@@ -16,15 +16,29 @@ export interface Position {
   openedAt: number;
 }
 
-/** A bank or savings account. Filled in by the Bank tab (step 3). */
-export interface BankAccount {
+/** A bank the player has set up. Holds accounts. */
+export interface Bank {
   id: string;
   name: string;
-  kind: 'current' | 'savings';
+  createdAt: number;
+}
+
+export type ProductId = 'current' | 'easy' | 'fixed30' | 'fixed365';
+
+/** A current or savings account at one of the player's banks. */
+export interface BankAccount {
+  id: string;
+  bankId: string;
+  product: ProductId;
+  /** Not rounded, so interest grows smoothly. Round when showing or withdrawing. */
   balanceGBP: number;
-  /** Yearly interest rate, 0.04 = 4%. */
+  /** Yearly interest (AER), 0.04 = 4%. Fixed when the account is opened. */
   annualRate: number;
+  openedAt: number;
   lastAccruedAt: number;
+  /** Fixed-term accounts only: when money can be taken out without losing interest. */
+  maturesAt?: number;
+  interestEarnedGBP: number;
 }
 
 export interface HistoryEntry {
@@ -43,6 +57,7 @@ export interface GameState {
   /** Profit or loss banked from closed trades. */
   closedPnlGBP: number;
   positions: Position[];
+  banks: Bank[];
   accounts: BankAccount[];
   history: HistoryEntry[];
   settings: { apiKey: string };
@@ -59,6 +74,7 @@ export function newGame(now = Date.now()): GameState {
     cashGBP: STARTING_CASH,
     closedPnlGBP: 0,
     positions: [],
+    banks: [],
     accounts: [],
     history: [],
     settings: { apiKey: '' },

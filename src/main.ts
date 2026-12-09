@@ -4,6 +4,8 @@ import { PriceFeed, type FeedStatus } from './markets/feed';
 import { HistoryStore, INTERVALS, type Interval } from './markets/history';
 import { testKey } from './markets/twelvedata';
 import type { Category } from './markets/types';
+import { accrueAll, closeAccount, closeBank, deposit, earlyPenalty, isLocked, openAccount, PRODUCTS, productById, setUpBank, withdraw } from './bank/engine';
+import type { ProductId } from './state/game';
 import { exportSave, loadGame, parseSave, resetGame, saveGame } from './state/save';
 import { buy, positionValueGBP, sell, summarize, unitPriceGBP } from './trade/engine';
 import { drawCandles } from './ui/chart';
@@ -16,6 +18,7 @@ let category: Category = 'stocks';
 let selected = INSTRUMENTS[0].symbol;
 let interval: Interval = '1day';
 let orderMsg = '';
+let bankMsg = '';
 
 function makeFeed() {
   feed = new PriceFeed({
@@ -81,9 +84,10 @@ function renderStats() {
   const el = $('#stats');
   if (!el) return;
   el.innerHTML = [
-    ['Equity', gbp.format(s.equityGBP), ''],
+    ['Net worth', gbp.format(s.netWorthGBP), ''],
     ['Cash', gbp.format(s.cashGBP), ''],
     ['Invested', gbp.format(s.investedGBP), ''],
+    ['In the bank', gbp.format(s.bankGBP), ''],
     ['Open P&L', signed(s.openPnlGBP), pnlClass(s.openPnlGBP)],
     ['Closed P&L', signed(s.closedPnlGBP), pnlClass(s.closedPnlGBP)],
   ]
@@ -101,7 +105,7 @@ function renderStatus() {
 function renderView() {
   const view = $('#view')!;
   if (tab === 'trade') renderTrade(view);
-  else if (tab === 'bank') view.innerHTML = `<p class="hint">Banks and savings accounts arrive in step 3.</p>`;
+  else if (tab === 'bank') renderBank(view);
   else renderSettings(view);
   updatePriority();
 }
@@ -277,6 +281,7 @@ function renderPositions() {
 /** Redraw everything that moves with prices. */
 function renderLive() {
   renderStats();
+  if (tab === 'bank') updateBalances();
   if (tab !== 'trade') return;
   renderPrices();
   renderChart();
@@ -286,6 +291,124 @@ function renderLive() {
   const inst = bySymbol.get(selected)!;
   const op = $('#order-price');
   if (op) op.textContent = `${fmtPrice(q.price)} ${inst.quoteCurrency}`;
+}
+
+// ---------- Bank tab ----------
+
+const fine = (n: number) => `£${n.toLocaleString('en-GB', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`;
+const pct = (r: number) => `${(r * 100).toFixed(2)}%`;
+const dateStr = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+function renderBank(view: HTMLElement) {
+  const now = Date.now();
+  view.innerHTML = `
+    <div class="bank-top">
+      <div class="card">
+        <h2>Set up a bank</h2>
+        <div class="row"><input id="bank-name" maxlength="40" placeholder="Bank name, e.g. Piggy Bank" /><button id="add-bank">Set up</button></div>
+      </div>
+      <div class="card products">
+        <h2>Account types</h2>
+        <ul>${PRODUCTS.map((p) => `<li><b>${p.name}</b> <span class="up">${pct(p.rate)} AER</span><br /><span class="muted">${p.blurb}</span></li>`).join('')}</ul>
+      </div>
+    </div>
+    <p class="msg" id="bank-msg">${esc(bankMsg)}</p>
+    ${game.banks.length === 0 ? `<p class="muted">No banks yet. Set one up, then open accounts and move your trading cash into them to earn interest, even while the game is closed.</p>` : ''}
+    ${game.banks
+      .map((bank) => {
+        const accs = game.accounts.filter((a) => a.bankId === bank.id);
+        return `<section class="card bank">
+          <div class="bank-head"><h2>${esc(bank.name)}</h2>
+            ${accs.length === 0 ? `<button class="small danger" data-close-bank="${bank.id}">Close bank</button>` : ''}</div>
+          ${accs.length ? `<table><thead><tr><th>Account</th><th>Rate</th><th>Balance</th><th>Interest earned</th><th>Status</th><th>Amount (£)</th><th></th></tr></thead><tbody>
+            ${accs
+              .map((a) => {
+                const prod = productById.get(a.product)!;
+                const fixed = a.maturesAt !== undefined;
+                const locked = isLocked(a, now);
+                return `<tr>
+                  <td><b>${prod.name}</b><br /><small class="muted">Opened ${dateStr(a.openedAt)}</small></td>
+                  <td>${pct(a.annualRate)}</td>
+                  <td data-bal="${a.id}">${fine(a.balanceGBP)}</td>
+                  <td class="up" data-int="${a.id}">${fine(a.interestEarnedGBP)}</td>
+                  <td>${fixed ? (locked ? `Locked until ${dateStr(a.maturesAt!)}` : 'Matured') : 'Instant access'}</td>
+                  <td>${fixed ? '' : `<input class="amt" data-amt="${a.id}" type="number" min="0.01" step="0.01" placeholder="0.00" />`}</td>
+                  <td><div class="row">
+                    ${fixed ? '' : `<button class="small" data-dep="${a.id}">Pay in</button><button class="small" data-wd="${a.id}">Take out</button>`}
+                    <button class="small ${locked ? 'danger' : ''}" data-close="${a.id}">${fixed ? (locked ? 'Withdraw early' : 'Withdraw all') : 'Close'}</button>
+                  </div></td>
+                </tr>`;
+              })
+              .join('')}</tbody></table>` : `<p class="muted">No accounts at this bank yet.</p>`}
+          <div class="row open-acc">
+            <select data-prod="${bank.id}">${PRODUCTS.map((p) => `<option value="${p.id}">${p.name} (${pct(p.rate)})</option>`).join('')}</select>
+            <input class="amt" data-open-amt="${bank.id}" type="number" min="0" step="0.01" placeholder="Deposit £" />
+            <button class="small" data-open="${bank.id}">Open account</button>
+          </div>
+        </section>`;
+      })
+      .join('')}`;
+
+  const act = (fn: () => string) => {
+    try {
+      bankMsg = fn();
+      persist();
+    } catch (e) {
+      bankMsg = e instanceof Error ? e.message : String(e);
+    }
+    renderStats();
+    renderBank(view);
+  };
+  const amt = (sel: string) => Number(view.querySelector<HTMLInputElement>(sel)?.value);
+
+  const nameInput = view.querySelector<HTMLInputElement>('#bank-name')!;
+  const add = () => act(() => `Set up ${setUpBank(game, nameInput.value).name}.`);
+  view.querySelector('#add-bank')!.addEventListener('click', add);
+  nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && add());
+
+  view.querySelectorAll<HTMLButtonElement>('[data-close-bank]').forEach((b) =>
+    b.addEventListener('click', () => act(() => (closeBank(game, b.dataset.closeBank!), 'Bank closed.'))),
+  );
+  view.querySelectorAll<HTMLButtonElement>('[data-open]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const id = b.dataset.open!;
+      const prod = view.querySelector<HTMLSelectElement>(`[data-prod="${id}"]`)!.value as ProductId;
+      act(() => {
+        openAccount(game, id, prod, amt(`[data-open-amt="${id}"]`) || 0);
+        return `Opened ${productById.get(prod)!.name}.`;
+      });
+    }),
+  );
+  view.querySelectorAll<HTMLButtonElement>('[data-dep]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const id = b.dataset.dep!;
+      act(() => (deposit(game, id, amt(`[data-amt="${id}"]`)), 'Paid in.'));
+    }),
+  );
+  view.querySelectorAll<HTMLButtonElement>('[data-wd]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const id = b.dataset.wd!;
+      act(() => `Moved ${gbp.format(withdraw(game, id, amt(`[data-amt="${id}"]`)))} to your trading cash.`);
+    }),
+  );
+  view.querySelectorAll<HTMLButtonElement>('[data-close]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const acc = game.accounts.find((a) => a.id === b.dataset.close)!;
+      const penalty = earlyPenalty(acc);
+      if (penalty > 0 && !window.confirm(`Withdraw early and lose ${gbp.format(penalty)} of interest?`)) return;
+      act(() => `Moved ${gbp.format(closeAccount(game, acc.id))} to your trading cash.`);
+    }),
+  );
+}
+
+/** Update ticking balances without redrawing inputs. */
+function updateBalances() {
+  for (const a of game.accounts) {
+    const bal = $(`[data-bal="${a.id}"]`);
+    if (bal) bal.textContent = fine(a.balanceGBP);
+    const int = $(`[data-int="${a.id}"]`);
+    if (int) int.textContent = fine(a.interestEarnedGBP);
+  }
 }
 
 // ---------- Settings tab ----------
@@ -391,13 +514,17 @@ function restart() {
   void feed.poll();
 }
 
+accrueAll(game); // interest earned while the game was closed
 makeFeed();
 wireFeed();
 render();
 void feed.poll();
 
 // Simulated prices tick every few seconds; live polling spends credits as they free up.
-setInterval(() => feed.simulate(), 3_000);
+setInterval(() => {
+  accrueAll(game);
+  feed.simulate();
+}, 3_000);
 setInterval(() => {
   if (document.visibilityState === 'visible') void feed.poll();
 }, 10_000);

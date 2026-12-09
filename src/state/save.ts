@@ -28,7 +28,11 @@ export function parseSave(raw: string): GameState {
     cashGBP: num(data.cashGBP, base.cashGBP),
     closedPnlGBP: num(data.closedPnlGBP, 0),
     positions: arr(data.positions),
-    accounts: arr(data.accounts),
+    banks: arr<Record<string, unknown>>(data.banks).filter((b) => isObj(b) && typeof b.id === 'string') as unknown as GameState['banks'],
+    // Older saves had placeholder accounts without a bank; drop those.
+    accounts: arr<Record<string, unknown>>(data.accounts).filter(
+      (a) => isObj(a) && typeof a.bankId === 'string' && typeof a.balanceGBP === 'number',
+    ) as unknown as GameState['accounts'],
     history: arr(data.history),
     settings: { apiKey: typeof settings.apiKey === 'string' ? settings.apiKey : '' },
     quotes: arr<GameState['quotes'][number]>(data.quotes).filter(

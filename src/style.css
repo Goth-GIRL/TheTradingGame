@@ -91,3 +91,17 @@ button.sell { border-color: var(--down); color: var(--down); }
 .positions th { text-align: left; color: var(--muted); font-weight: 400; font-size: 13px; }
 .positions th, .positions td { padding: 8px; border-bottom: 1px solid var(--border); }
 @media (max-width: 1100px) { .trade { grid-template-columns: 1fr; } }
+.bank-top { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; }
+.bank-top .card, .card.bank { max-width: none; }
+.products ul { margin: 0; padding-left: 18px; }
+.products li { margin-bottom: 6px; }
+.bank-head { display: flex; justify-content: space-between; align-items: center; }
+.card.bank table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; margin-bottom: 10px; }
+.card.bank th { text-align: left; color: var(--muted); font-weight: 400; font-size: 13px; }
+.card.bank th, .card.bank td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+input#bank-name, input.amt, select {
+  padding: 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit;
+}
+input#bank-name { flex: 1; }
+input.amt { width: 110px; }
+@media (max-width: 900px) { .bank-top { grid-template-columns: 1fr; } }
