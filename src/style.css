@@ -61,3 +61,33 @@ button.danger { border-color: var(--down); color: var(--down); }
 }
 .file input { display: none; }
 a { color: var(--accent); }
+.muted { color: var(--muted); }
+.up { color: var(--up); }
+.down { color: var(--down); }
+button.small { padding: 4px 10px; font-size: 13px; }
+#app { max-width: 1400px; }
+.trade { display: grid; grid-template-columns: 330px 1fr 280px; gap: 12px; align-items: start; }
+.markets .prices { max-height: 520px; overflow-y: auto; }
+.chart-panel, .order, .positions {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+}
+.chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.chart-head .src { width: 44px; align-self: center; }
+#chart { width: 100%; height: 440px; display: block; }
+.order h3, .positions h3 { margin: 0 0 8px; font-size: 16px; }
+.order .big { font-size: 22px; font-weight: 600; margin: 0 0 12px; font-variant-numeric: tabular-nums; }
+.order label { display: block; color: var(--muted); font-size: 13px; }
+.order input {
+  display: block; width: 100%; margin: 4px 0 8px; padding: 10px; border-radius: 6px; font-size: 16px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+}
+.order .quick button { flex: 1; }
+button.buy { width: 100%; padding: 12px; margin-top: 8px; border-color: var(--up); color: var(--up); font-weight: 600; }
+button.buy:hover { background: rgba(38, 208, 166, 0.12); }
+button.sell { border-color: var(--down); color: var(--down); }
+.msg { min-height: 1.4em; font-size: 13px; }
+.positions { margin-top: 12px; overflow-x: auto; }
+.positions table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.positions th { text-align: left; color: var(--muted); font-weight: 400; font-size: 13px; }
+.positions th, .positions td { padding: 8px; border-bottom: 1px solid var(--border); }
+@media (max-width: 1100px) { .trade { grid-template-columns: 1fr; } }

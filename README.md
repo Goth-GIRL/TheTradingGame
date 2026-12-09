@@ -11,7 +11,14 @@ npm install
 npm run dev     # http://localhost:5173
 npm test
 npm run build
+npm run build:release   # release/TheTradingGame.html, one file that opens with a double click
 ```
+
+## Download
+
+Grab `TheTradingGame.html` from the latest GitHub release and double-click it. It runs in your
+browser straight from disk and saves there too. Keep the file in the same place so your save
+stays linked to it (browsers key saved data to the file's location).
 
 ## Prices
 

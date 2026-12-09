@@ -26,6 +26,7 @@ export function parseSave(raw: string): GameState {
     createdAt: num(data.createdAt, base.createdAt),
     lastSavedAt: num(data.lastSavedAt, base.lastSavedAt),
     cashGBP: num(data.cashGBP, base.cashGBP),
+    closedPnlGBP: num(data.closedPnlGBP, 0),
     positions: arr(data.positions),
     accounts: arr(data.accounts),
     history: arr(data.history),

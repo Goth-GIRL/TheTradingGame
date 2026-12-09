@@ -40,6 +40,8 @@ export interface GameState {
   lastSavedAt: number;
   /** Trading cash in GBP. */
   cashGBP: number;
+  /** Profit or loss banked from closed trades. */
+  closedPnlGBP: number;
   positions: Position[];
   accounts: BankAccount[];
   history: HistoryEntry[];
@@ -55,6 +57,7 @@ export function newGame(now = Date.now()): GameState {
     createdAt: now,
     lastSavedAt: now,
     cashGBP: STARTING_CASH,
+    closedPnlGBP: 0,
     positions: [],
     accounts: [],
     history: [],

@@ -6,12 +6,14 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:release": "tsc && vite build --mode release && node scripts/name-release.mjs",
     "preview": "vite preview",
     "test": "vitest run"
   },
   "devDependencies": {
     "typescript": "~7.0.2",
     "vite": "^8.4.0",
+    "vite-plugin-singlefile": "^2.3.4",
     "vitest": "^5.1.2"
   }
 }
