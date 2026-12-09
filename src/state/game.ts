@@ -4,9 +4,11 @@ import type { Quote } from '../markets/types';
 export const SAVE_VERSION = 1;
 export const STARTING_CASH = 100;
 
-/** An open trade. Filled in by the Trade tab (step 2). */
+/** An open trade. */
 export interface Position {
   id: string;
+  /** Bank account that paid for it; the sale goes back there. Unset = trading cash. */
+  fundedFrom?: string;
   symbol: string;
   units: number;
   /** Price per unit when opened, in the instrument's quote currency. */
@@ -20,30 +22,47 @@ export interface Position {
 export interface Bank {
   id: string;
   name: string;
+  /** e.g. "20-45-17". Shared by all the bank's accounts, like a real branch. */
+  sortCode: string;
   createdAt: number;
 }
 
-export type ProductId = 'current' | 'easy' | 'fixed30' | 'fixed365';
+export type ProductId = 'current' | 'savings' | 'premium';
+
+/** One line on an account statement. */
+export interface Txn {
+  at: number; // real ms
+  text: string;
+  amountGBP: number; // + money in, - money out
+  balanceGBP: number; // balance after
+}
 
 /** A current or savings account at one of the player's banks. */
 export interface BankAccount {
   id: string;
   bankId: string;
   product: ProductId;
+  /** Player's name for the account, e.g. "Rainy day". */
+  nickname: string;
+  /** 8 digits, unique in the save. */
+  accountNumber: string;
   /** Not rounded, so interest grows smoothly. Round when showing or withdrawing. */
   balanceGBP: number;
-  /** Yearly interest (AER), 0.04 = 4%. Fixed when the account is opened. */
+  /** Yearly interest (AER), 0.04 = 4%. */
   annualRate: number;
-  openedAt: number;
-  lastAccruedAt: number;
-  /** Fixed-term accounts only: when money can be taken out without losing interest. */
-  maturesAt?: number;
+  openedAt: number; // real ms
+  lastAccruedAt: number; // real ms
+  /** Game day whose interest was last written to the statement. */
+  lastPostedDay: number;
+  unpostedInterestGBP: number;
   interestEarnedGBP: number;
+  /** Newest last. Kept to the last 200 lines. */
+  statement: Txn[];
 }
 
 export interface HistoryEntry {
   at: number;
-  kind: 'open' | 'close' | 'deposit' | 'withdraw' | 'interest';
+  kind: 'open' | 'close' | 'transfer';
   text: string;
   amountGBP: number;
 }

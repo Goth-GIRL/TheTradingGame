@@ -14,6 +14,17 @@ npm run build
 npm run build:release   # release/TheTradingGame.html, one file that opens with a double click
 ```
 
+## Play in the browser
+
+Once GitHub Pages is switched on (Settings → Pages → Deploy from a branch →
+`claude/project-thread-98ay0s`, folder `/docs`), the game is at
+https://goth-girl.github.io/TheTradingGame/. `npm run build:release` refreshes `docs/index.html`.
+
+## Game time
+
+10 real minutes = 1 game day. Bank interest and statement dates run on game time, so a year of
+interest takes about 2.5 real days. Market prices stay real-time.
+
 ## Download
 
 Grab `TheTradingGame.html` from the latest GitHub release and double-click it. It runs in your

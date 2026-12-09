@@ -1,4 +1,4 @@
-import { newGame, SAVE_VERSION, type GameState } from './game';
+import { newGame, SAVE_VERSION, type BankAccount, type GameState } from './game';
 
 export const SAVE_KEY = 'tradingGame.save';
 
@@ -28,17 +28,47 @@ export function parseSave(raw: string): GameState {
     cashGBP: num(data.cashGBP, base.cashGBP),
     closedPnlGBP: num(data.closedPnlGBP, 0),
     positions: arr(data.positions),
-    banks: arr<Record<string, unknown>>(data.banks).filter((b) => isObj(b) && typeof b.id === 'string') as unknown as GameState['banks'],
-    // Older saves had placeholder accounts without a bank; drop those.
-    accounts: arr<Record<string, unknown>>(data.accounts).filter(
-      (a) => isObj(a) && typeof a.bankId === 'string' && typeof a.balanceGBP === 'number',
-    ) as unknown as GameState['accounts'],
+    banks: arr<Record<string, unknown>>(data.banks)
+      .filter((b) => isObj(b) && typeof b.id === 'string')
+      .map((b) => ({
+        id: b.id as string,
+        name: typeof b.name === 'string' ? b.name : 'Bank',
+        sortCode: typeof b.sortCode === 'string' ? b.sortCode : '00-00-00',
+        createdAt: num(b.createdAt, base.createdAt),
+      })),
+    accounts: arr<Record<string, unknown>>(data.accounts)
+      .filter((a) => isObj(a) && typeof a.bankId === 'string' && typeof a.balanceGBP === 'number')
+      .map((a, k) => normalizeAccount(a, k)),
     history: arr(data.history),
     settings: { apiKey: typeof settings.apiKey === 'string' ? settings.apiKey : '' },
     quotes: arr<GameState['quotes'][number]>(data.quotes).filter(
       (q) => isObj(q) && typeof q.symbol === 'string' && typeof q.price === 'number' && q.price > 0,
     ),
     budget: isObj(data.budget) ? (data.budget as unknown as GameState['budget']) : undefined,
+  };
+}
+
+const PRODUCT_IDS = ['current', 'savings', 'premium'];
+
+/** Fill in fields older saves don't have (v0.3 had fixed-term savers and no statements). */
+function normalizeAccount(a: Record<string, unknown>, k: number): BankAccount {
+  const n = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+  const product = (PRODUCT_IDS.includes(a.product as string) ? a.product : a.product === 'current' ? 'current' : 'savings') as BankAccount['product'];
+  const now = Date.now();
+  return {
+    id: String(a.id),
+    bankId: String(a.bankId),
+    product,
+    nickname: typeof a.nickname === 'string' ? a.nickname : product === 'current' ? 'Current account' : 'Savings account',
+    accountNumber: typeof a.accountNumber === 'string' ? a.accountNumber : String(10000000 + k).slice(-8),
+    balanceGBP: n(a.balanceGBP, 0),
+    annualRate: n(a.annualRate, 0.01),
+    openedAt: n(a.openedAt, now),
+    lastAccruedAt: n(a.lastAccruedAt, now),
+    lastPostedDay: n(a.lastPostedDay, 0),
+    unpostedInterestGBP: n(a.unpostedInterestGBP, 0),
+    interestEarnedGBP: n(a.interestEarnedGBP, 0),
+    statement: Array.isArray(a.statement) ? (a.statement as BankAccount['statement']) : [],
   };
 }
 

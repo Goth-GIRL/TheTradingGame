@@ -1,4 +1,4 @@
-import { bankTotalGBP } from '../bank/engine';
+import { bankTotalGBP, credit, debit, type Pot } from '../bank/engine';
 import { convert } from '../markets/currency';
 import { bySymbol } from '../markets/instruments';
 import type { Quote } from '../markets/types';
@@ -56,14 +56,24 @@ const pennies = (n: number) => Math.round(n * 100) / 100;
 let idCounter = 0;
 const newId = (now: number) => `${now.toString(36)}-${(idCounter++).toString(36)}`;
 
-/** Spend `amountGBP` of cash on `symbol`. Throws with a player-facing message if it can't. */
-export function buy(game: GameState, symbol: string, amountGBP: number, quotes: Quotes, now = Date.now()): Position {
+/**
+ * Spend `amountGBP` on `symbol`, paid from trading cash or a bank account.
+ * Throws with a player-facing message if it can't.
+ */
+export function buy(
+  game: GameState,
+  symbol: string,
+  amountGBP: number,
+  quotes: Quotes,
+  now = Date.now(),
+  from: Pot = 'wallet',
+): Position {
   const amount = pennies(amountGBP);
   if (!Number.isFinite(amount) || amount < MIN_TRADE_GBP) throw new Error('Enter an amount to invest.');
-  if (amount > pennies(game.cashGBP)) throw new Error('Not enough cash.');
   const unit = unitPriceGBP(symbol, quotes);
   const q = quotes.get(symbol);
   if (unit === undefined || !q) throw new Error('No price for this market yet.');
+  debit(game, from, amount, `Bought ${symbol}`, now);
   const pos: Position = {
     id: newId(now),
     symbol,
@@ -71,14 +81,14 @@ export function buy(game: GameState, symbol: string, amountGBP: number, quotes: 
     entryPrice: q.price,
     costGBP: amount,
     openedAt: now,
+    fundedFrom: from === 'wallet' ? undefined : from,
   };
-  game.cashGBP = pennies(game.cashGBP - amount);
   game.positions.push(pos);
   game.history.push({ at: now, kind: 'open', text: `Bought ${symbol} at ${q.price}`, amountGBP: -amount });
   return pos;
 }
 
-/** Close a position at the current price. Returns the GBP received. */
+/** Close a position at the current price. The money goes back where it came from. Returns the GBP received. */
 export function sell(game: GameState, positionId: string, quotes: Quotes, now = Date.now()): number {
   const idx = game.positions.findIndex((p) => p.id === positionId);
   if (idx < 0) throw new Error('That position is already closed.');
@@ -88,7 +98,7 @@ export function sell(game: GameState, positionId: string, quotes: Quotes, now = 
   const proceeds = pennies(unit * p.units);
   const pnl = pennies(proceeds - p.costGBP);
   game.positions.splice(idx, 1);
-  game.cashGBP = pennies(game.cashGBP + proceeds);
+  credit(game, p.fundedFrom ?? 'wallet', proceeds, `Sold ${p.symbol}`, now);
   game.closedPnlGBP = pennies(game.closedPnlGBP + pnl);
   const q = quotes.get(p.symbol)!;
   game.history.push({

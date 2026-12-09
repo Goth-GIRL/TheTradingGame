@@ -1,167 +1,210 @@
-import type { BankAccount, GameState, ProductId } from '../state/game';
+import { gameDay, gameTime, SPEED } from '../clock';
+import type { Bank, BankAccount, GameState, ProductId } from '../state/game';
 
-const DAY = 86_400_000;
-const YEAR = 365 * DAY;
+const YEAR_GAME_MS = 365 * 86_400_000;
 
 export interface Product {
   id: ProductId;
   name: string;
   /** AER, 0.04 = 4%. */
   rate: number;
-  termDays?: number;
+  /** Lowest balance needed to open the account. */
+  minOpenGBP: number;
   blurb: string;
 }
 
-/** Account types any bank offers. Rates are roughly UK high-street levels. */
+/** Accounts every bank offers. Money can come out of any of them at any time, free. */
 export const PRODUCTS: Product[] = [
-  { id: 'current', name: 'Current account', rate: 0.01, blurb: 'Move money in and out any time.' },
-  { id: 'easy', name: 'Easy-access saver', rate: 0.035, blurb: 'Better interest, still withdraw any time.' },
-  {
-    id: 'fixed30',
-    name: '30-day fixed saver',
-    rate: 0.045,
-    termDays: 30,
-    blurb: 'Locked for 30 days. Withdraw early and you lose the interest earned.',
-  },
-  {
-    id: 'fixed365',
-    name: '1-year fixed saver',
-    rate: 0.05,
-    termDays: 365,
-    blurb: 'Best rate, locked for a year. Withdraw early and you lose the interest earned.',
-  },
+  { id: 'current', name: 'Current account', rate: 0.01, minOpenGBP: 0, blurb: 'Everyday account. Pay for investments straight from it.' },
+  { id: 'savings', name: 'Savings account', rate: 0.035, minOpenGBP: 0, blurb: 'Better interest, withdraw any time.' },
+  { id: 'premium', name: 'Premium saver', rate: 0.05, minOpenGBP: 1000, blurb: 'Best rate. Needs £1,000 to open.' },
 ];
 
 export const productById = new Map(PRODUCTS.map((p) => [p.id, p]));
 
+/** Where money sits: trading cash ('wallet') or a bank account id. */
+export type Pot = 'wallet' | string;
+
 const pennies = (n: number) => Math.round(n * 100) / 100;
+/** Whole pennies available, ignoring float dust. */
+const spendable = (n: number) => Math.floor(n * 100 + 1e-6) / 100;
+
 let idCounter = 0;
 const newId = (now: number) => `${now.toString(36)}-b${(idCounter++).toString(36)}`;
 
-/** Add interest up to `now`, compounding continuously at the account's AER. */
-export function accrue(acc: BankAccount, now = Date.now()) {
+function digits(n: number, rand: () => number) {
+  let s = '';
+  for (let k = 0; k < n; k++) s += Math.floor(rand() * 10);
+  return s;
+}
+
+function pushTxn(acc: BankAccount, at: number, text: string, amountGBP: number) {
+  acc.statement.push({ at, text, amountGBP, balanceGBP: acc.balanceGBP });
+  if (acc.statement.length > 200) acc.statement.splice(0, acc.statement.length - 200);
+}
+
+/**
+ * Add interest up to `now`, compounding continuously at the account's AER in game time.
+ * Interest shows on the statement once per game day (one line covers any days you were away).
+ */
+export function accrue(game: GameState, acc: BankAccount, now = Date.now()) {
   const dt = now - acc.lastAccruedAt;
   if (dt <= 0) return 0;
-  const gained = acc.balanceGBP * ((1 + acc.annualRate) ** (dt / YEAR) - 1);
+  const gained = acc.balanceGBP * ((1 + acc.annualRate) ** ((dt * SPEED) / YEAR_GAME_MS) - 1);
   acc.balanceGBP += gained;
   acc.interestEarnedGBP += gained;
+  acc.unpostedInterestGBP += gained;
   acc.lastAccruedAt = now;
+  const day = gameDay(now, game.createdAt);
+  if (day > acc.lastPostedDay) {
+    const days = day - acc.lastPostedDay;
+    if (acc.unpostedInterestGBP >= 0.00005) {
+      pushTxn(acc, now, days > 1 ? `Interest (${days} days)` : 'Interest', acc.unpostedInterestGBP);
+    }
+    acc.unpostedInterestGBP = 0;
+    acc.lastPostedDay = day;
+  }
   return gained;
 }
 
-/** Bring every account up to date. Returns total interest added (used for the "while you were away" summary). */
+/** Bring every account up to date. Returns total interest added. */
 export function accrueAll(game: GameState, now = Date.now()) {
-  return game.accounts.reduce((sum, a) => sum + accrue(a, now), 0);
+  return game.accounts.reduce((sum, a) => sum + accrue(game, a, now), 0);
 }
 
 export function bankTotalGBP(game: GameState) {
   return game.accounts.reduce((s, a) => s + a.balanceGBP, 0);
 }
 
-export function setUpBank(game: GameState, name: string, now = Date.now()) {
+export function setUpBank(game: GameState, name: string, now = Date.now(), rand = Math.random): Bank {
   const clean = name.trim().slice(0, 40);
   if (!clean) throw new Error('Give your bank a name.');
   if (game.banks.some((b) => b.name.toLowerCase() === clean.toLowerCase())) {
     throw new Error('You already have a bank with that name.');
   }
-  const bank = { id: newId(now), name: clean, createdAt: now };
+  let sortCode: string;
+  do {
+    sortCode = `${digits(2, rand)}-${digits(2, rand)}-${digits(2, rand)}`;
+  } while (game.banks.some((b) => b.sortCode === sortCode));
+  const bank = { id: newId(now), name: clean, sortCode, createdAt: now };
   game.banks.push(bank);
   return bank;
 }
 
-/** Open an account, funded from trading cash. Fixed savers must be funded when opened. */
-export function openAccount(game: GameState, bankId: string, productId: ProductId, depositGBP: number, now = Date.now()) {
+/** Open an account, optionally funded from trading cash or another account. */
+export function openAccount(
+  game: GameState,
+  bankId: string,
+  productId: ProductId,
+  opts: { nickname?: string; depositGBP?: number; from?: Pot } = {},
+  now = Date.now(),
+  rand = Math.random,
+): BankAccount {
   const bank = game.banks.find((b) => b.id === bankId);
   const product = productById.get(productId);
   if (!bank || !product) throw new Error('Unknown bank or account type.');
-  const amount = pennies(depositGBP || 0);
-  if (amount < 0 || !Number.isFinite(amount)) throw new Error('Enter an amount.');
-  if (product.termDays && amount <= 0) throw new Error('A fixed saver needs a deposit when you open it.');
-  if (amount > pennies(game.cashGBP)) throw new Error('Not enough cash.');
+  const amount = pennies(opts.depositGBP || 0);
+  if (!Number.isFinite(amount) || amount < 0) throw new Error('Enter an amount.');
+  if (amount < product.minOpenGBP) throw new Error(`A ${product.name} needs at least £${product.minOpenGBP.toLocaleString('en-GB')} to open.`);
+  const from = opts.from ?? 'wallet';
+  if (amount > 0 && amount > available(game, from, now)) throw new Error('Not enough money to open with that amount.');
+  let accountNumber: string;
+  do accountNumber = digits(8, rand);
+  while (game.accounts.some((a) => a.accountNumber === accountNumber));
   const acc: BankAccount = {
     id: newId(now),
     bankId,
     product: productId,
-    balanceGBP: amount,
+    nickname: (opts.nickname ?? '').trim().slice(0, 30) || product.name,
+    accountNumber,
+    balanceGBP: 0,
     annualRate: product.rate,
     openedAt: now,
     lastAccruedAt: now,
-    maturesAt: product.termDays ? now + product.termDays * DAY : undefined,
+    lastPostedDay: gameDay(now, game.createdAt),
+    unpostedInterestGBP: 0,
     interestEarnedGBP: 0,
+    statement: [],
   };
-  game.cashGBP = pennies(game.cashGBP - amount);
+  pushTxn(acc, now, 'Account opened', 0);
   game.accounts.push(acc);
-  if (amount > 0) log(game, now, 'deposit', `Opened ${product.name} at ${bank.name}`, -amount);
+  if (amount > 0) transfer(game, from, acc.id, amount, now);
   return acc;
 }
 
-function find(game: GameState, accountId: string) {
-  const acc = game.accounts.find((a) => a.id === accountId);
+export function findAccount(game: GameState, id: string) {
+  const acc = game.accounts.find((a) => a.id === id);
   if (!acc) throw new Error('That account no longer exists.');
   return acc;
 }
 
-const label = (game: GameState, acc: BankAccount) =>
-  `${productById.get(acc.product)?.name ?? 'Account'} at ${game.banks.find((b) => b.id === acc.bankId)?.name ?? 'bank'}`;
-
-export function isLocked(acc: BankAccount, now = Date.now()) {
-  return acc.maturesAt !== undefined && now < acc.maturesAt;
+export function potName(game: GameState, pot: Pot) {
+  if (pot === 'wallet') return 'Trading cash';
+  const acc = game.accounts.find((a) => a.id === pot);
+  const bank = acc && game.banks.find((b) => b.id === acc.bankId);
+  return acc ? `${bank?.name ?? 'Bank'} ${acc.nickname} (…${acc.accountNumber.slice(-4)})` : 'Closed account';
 }
 
-/** Move trading cash into an account. Fixed savers can't be topped up. */
-export function deposit(game: GameState, accountId: string, amountGBP: number, now = Date.now()) {
-  const acc = find(game, accountId);
-  if (acc.maturesAt !== undefined) throw new Error("Fixed savers can't be topped up. Open a new one.");
+/** Spendable whole pennies in a pot. */
+export function available(game: GameState, pot: Pot, now = Date.now()) {
+  if (pot === 'wallet') return spendable(game.cashGBP);
+  const acc = findAccount(game, pot);
+  accrue(game, acc, now);
+  return spendable(acc.balanceGBP);
+}
+
+/** Take money out of a pot, writing a statement line. Throws if there isn't enough. */
+export function debit(game: GameState, pot: Pot, amountGBP: number, text: string, now = Date.now()) {
   const amount = pennies(amountGBP);
   if (!(amount > 0)) throw new Error('Enter an amount.');
-  if (amount > pennies(game.cashGBP)) throw new Error('Not enough cash.');
-  accrue(acc, now);
-  acc.balanceGBP += amount;
-  game.cashGBP = pennies(game.cashGBP - amount);
-  log(game, now, 'deposit', `Paid into ${label(game, acc)}`, -amount);
-}
-
-/** What withdrawing `amount` would cost in lost interest right now. */
-export function earlyPenalty(acc: BankAccount, now = Date.now()) {
-  return isLocked(acc, now) ? acc.interestEarnedGBP : 0;
-}
-
-/**
- * Move money from an account back to trading cash. Taking money out of a fixed saver
- * before it matures closes it and forfeits the interest earned.
- * Returns the GBP received.
- */
-export function withdraw(game: GameState, accountId: string, amountGBP: number | 'all', now = Date.now()) {
-  const acc = find(game, accountId);
-  accrue(acc, now);
-  if (acc.maturesAt !== undefined) {
-    // Fixed savers pay out in full and close.
-    const penalty = earlyPenalty(acc, now);
-    const out = pennies(Math.max(0, acc.balanceGBP - penalty));
-    game.accounts.splice(game.accounts.indexOf(acc), 1);
-    game.cashGBP = pennies(game.cashGBP + out);
-    log(game, now, 'withdraw', `Closed ${label(game, acc)}${penalty > 0 ? ` early (lost £${penalty.toFixed(2)} interest)` : ''}`, out);
-    return out;
+  if (amount > available(game, pot, now)) throw new Error(`Not enough money in ${potName(game, pot)}.`);
+  if (pot === 'wallet') {
+    game.cashGBP = pennies(game.cashGBP - amount);
+    return;
   }
-  const available = Math.floor(acc.balanceGBP * 100 + 1e-6) / 100; // epsilon guards float error
-  const amount = amountGBP === 'all' ? available : pennies(amountGBP);
-  if (!(amount > 0)) throw new Error('Enter an amount.');
-  if (amount > available) throw new Error('Not enough in this account.');
+  const acc = findAccount(game, pot);
   acc.balanceGBP -= amount;
   if (acc.balanceGBP < 1e-9) acc.balanceGBP = 0;
-  game.cashGBP = pennies(game.cashGBP + amount);
-  log(game, now, 'withdraw', `Took money out of ${label(game, acc)}`, amount);
-  return amount;
+  pushTxn(acc, now, text, -amount);
 }
 
-/** Close an empty-able account, paying out what's left. */
-export function closeAccount(game: GameState, accountId: string, now = Date.now()) {
-  const acc = find(game, accountId);
-  if (acc.maturesAt !== undefined) return withdraw(game, accountId, 'all', now);
-  const out = acc.balanceGBP >= 0.01 ? withdraw(game, accountId, 'all', now) : 0;
-  game.cashGBP = pennies(game.cashGBP + acc.balanceGBP); // sub-penny dust
+/** Put money into a pot, writing a statement line. A closed account falls back to trading cash. */
+export function credit(game: GameState, pot: Pot, amountGBP: number, text: string, now = Date.now()) {
+  const amount = pennies(amountGBP);
+  const acc = pot === 'wallet' ? undefined : game.accounts.find((a) => a.id === pot);
+  if (!acc) {
+    game.cashGBP = pennies(game.cashGBP + amount);
+    return 'wallet' as Pot;
+  }
+  accrue(game, acc, now);
+  acc.balanceGBP += amount;
+  pushTxn(acc, now, text, amount);
+  return pot;
+}
+
+/** Move money between trading cash and accounts. No fees, no penalties. */
+export function transfer(game: GameState, from: Pot, to: Pot, amountGBP: number, now = Date.now()) {
+  if (from === to) throw new Error('Pick two different accounts.');
+  if (to !== 'wallet') findAccount(game, to);
+  const amount = pennies(amountGBP);
+  debit(game, from, amount, `Transfer to ${potName(game, to)}`, now);
+  credit(game, to, amount, `Transfer from ${potName(game, from)}`, now);
+  game.history.push({ at: now, kind: 'transfer', text: `${potName(game, from)} → ${potName(game, to)}`, amountGBP: amount });
+}
+
+/** Close an account, moving what's left (including sub-penny interest) to `to`. */
+export function closeAccount(game: GameState, accountId: string, to: Pot = 'wallet', now = Date.now()) {
+  const acc = findAccount(game, accountId);
+  if (to === accountId) to = 'wallet';
+  accrue(game, acc, now);
+  const left = acc.balanceGBP;
   game.accounts.splice(game.accounts.indexOf(acc), 1);
-  return out;
+  // Investments paid from this account now pay back to trading cash.
+  for (const p of game.positions) if (p.fundedFrom === accountId) p.fundedFrom = undefined;
+  const label = `Closed ${acc.nickname} (…${acc.accountNumber.slice(-4)})`;
+  if (to === 'wallet') game.cashGBP = pennies(game.cashGBP + left);
+  else credit(game, to, left, label, now);
+  return pennies(left);
 }
 
 /** Close a bank. Only allowed once its accounts are closed. */
@@ -170,6 +213,7 @@ export function closeBank(game: GameState, bankId: string) {
   game.banks = game.banks.filter((b) => b.id !== bankId);
 }
 
-function log(game: GameState, at: number, kind: 'deposit' | 'withdraw', text: string, amountGBP: number) {
-  game.history.push({ at, kind, text, amountGBP });
+/** Game-time date for a statement line or account. */
+export function gameDate(game: GameState, realMs: number) {
+  return new Date(gameTime(realMs, game.createdAt));
 }

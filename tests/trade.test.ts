@@ -40,7 +40,7 @@ describe('trading', () => {
     const g = newGame();
     const q = quotes({ 'GBP/USD': 1.25, AAPL: 100 });
     expect(() => buy(g, 'AAPL', 0, q)).toThrow('Enter an amount');
-    expect(() => buy(g, 'AAPL', 100.01, q)).toThrow('Not enough cash');
+    expect(() => buy(g, 'AAPL', 100.01, q)).toThrow('Not enough money');
     expect(() => sell(g, 'nope', q)).toThrow();
     expect(g.cashGBP).toBe(100);
   });
